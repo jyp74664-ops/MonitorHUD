@@ -28,6 +28,10 @@ public sealed class Sample
     // 网络（MB/s）
     public double NetDown { get; init; }
     public double NetUp { get; init; }
+
+    // 游戏帧率（PresentMon 真实 Present 帧率；取不到为 null，不显示 0）
+    public double? Fps { get; init; }
+    public string? FpsTarget { get; init; }
 }
 
 /// <summary>
@@ -39,6 +43,9 @@ public sealed class MonitorService : IDisposable
 {
     private CancellationTokenSource? _cts;
     private Task? _loop;
+
+    /// <summary>按需启动的帧率探针；不勾选帧率项时完全不运行。</summary>
+    public FpsProbe Fps { get; } = new();
 
     public Sample Latest { get; private set; } = new();
     public int IntervalMs { get; set; } = 1000;
@@ -59,9 +66,14 @@ public sealed class MonitorService : IDisposable
         _cts?.Dispose();
         _cts = null;
         _loop = null;
+        Fps.Enabled = false;   // 停采样即停 PresentMon，但保留探针以便再次 Start
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        Fps.Dispose();
+    }
 
     // ---------------------------------------------------------------- 循环
 
@@ -86,6 +98,9 @@ public sealed class MonitorService : IDisposable
                 var dt = (now - prevTime).TotalSeconds;
                 if (dt < 0.2) continue;
                 prevTime = now;
+
+                // 游戏帧率：按需跟踪前台进程（未勾选帧率项时探针立即返回）
+                Fps.Refresh();
 
                 // CPU
                 var cpuCur = CpuTimes.Read();
@@ -132,6 +147,8 @@ public sealed class MonitorService : IDisposable
                     GpuTemp = gpu?.temp,
                     NetDown = down,
                     NetUp = up,
+                    Fps = Fps.Fps,
+                    FpsTarget = Fps.Target,
                 };
                 Latest = s;
                 SampleReady?.Invoke(s);

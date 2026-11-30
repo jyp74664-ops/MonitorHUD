@@ -13,3 +13,6 @@ probe/
 # 本地配置/缓存
 *.tmp
 config.json
+
+# 本机提权辅助脚本（硬编码本机路径，非通用分发内容）
+tools/launch-admin.ps1

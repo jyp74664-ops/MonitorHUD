@@ -9,7 +9,8 @@ public sealed class Config
 {
     public OverlayItem Items { get; set; } =
         OverlayItem.Cpu | OverlayItem.CpuTemp | OverlayItem.BoardTemp | OverlayItem.Ram |
-        OverlayItem.GpuUtil | OverlayItem.GpuMem | OverlayItem.GpuTemp | OverlayItem.Net;
+        OverlayItem.GpuUtil | OverlayItem.GpuMem | OverlayItem.GpuTemp | OverlayItem.Net |
+        OverlayItem.Fps;
     public int IntervalMs { get; set; } = 1000;
     public bool ClickThrough { get; set; } = true;
     public bool MinimizeToTray { get; set; } = true;
@@ -18,6 +19,8 @@ public sealed class Config
     public int OverlayStyle { get; set; } = 0;   // 0=文字条 1=卡片条
     public List<int> Order { get; set; } = new();   // 悬浮条显示顺序（OverlayItem 值序列）
     public bool Migrated { get; set; }   // 一次性把 CPU/主板温度并入勾选
+    public bool FpsMigrated { get; set; }  // 一次性把游戏帧率并入勾选
+    public string FpsProcessName { get; set; } = "";  // 留空 = 自动跟随前台窗口
     public int OverlayX { get; set; } = -1;   // -1 = 默认屏幕顶端
     public int OverlayY { get; set; } = -1;
 
@@ -40,6 +43,13 @@ public sealed class Config
         {
             cfg.Items |= OverlayItem.CpuTemp | OverlayItem.BoardTemp;
             cfg.Migrated = true;
+            cfg.Save();
+        }
+        // 旧配置迁移：游戏帧率默认勾上，否则升级后看起来像功能没生效
+        if (!cfg.FpsMigrated)
+        {
+            cfg.Items |= OverlayItem.Fps;
+            cfg.FpsMigrated = true;
             cfg.Save();
         }
         return cfg;
@@ -77,6 +87,7 @@ public sealed class MainForm : Form
         ("显存占用", OverlayItem.GpuMem),
         ("GPU 温度", OverlayItem.GpuTemp),
         ("网速 ↓↑", OverlayItem.Net),
+        ("游戏帧率（需管理员）", OverlayItem.Fps),
     };
 
     private readonly Config _cfg = Config.Load();
@@ -105,6 +116,13 @@ public sealed class MainForm : Form
     private CheckBox? _autoStart;          // 开机自启（状态以注册表为准）
     private bool _autoStartSyncing;        // 程序化改勾选时抑制事件递归
     private readonly Label _adminHint;
+    private Label? _fpsStatus;             // 帧率采集状态（权限 / 目标进程 / 失败原因）
+    private ComboBox? _fpsProcCombo;       // 帧率目标进程：第 0 项 = 自动，其余为扫描结果
+    private readonly ToolTip _procTips = new();
+    private List<ProcEntry> _procEntries = new();
+    private string? _manualProcName;       // null = 自动模式
+    private bool _scanningProcs;           // 重建列表时抑制 SelectedIndexChanged
+    private readonly System.Windows.Forms.Timer _procScanTimer = new() { Interval = 4000 };
 
     public MainForm()
     {
@@ -130,7 +148,7 @@ public sealed class MainForm : Form
         _valuesPanel = valuesPanel;
         var settingsPanel = BuildSettingsPanel(out _itemList, out _interval, out _clickThrough, out _minToTray);
 
-        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 240 };
+        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 272 };
         settingsPanel.Dock = DockStyle.Fill;
         bottom.Controls.Add(settingsPanel);
 
@@ -157,10 +175,17 @@ public sealed class MainForm : Form
             _overlay.Show();
             _overlay.SetClickThrough(_cfg.ClickThrough);
             _service.IntervalMs = _cfg.IntervalMs;
+            _service.Fps.Enabled = _cfg.Items.HasFlag(OverlayItem.Fps);
             _service.SampleReady += OnSample;
             _service.Start();
             _adminHint.Visible = !MonitorServiceAdmin;
             ResizeValuesPanel();
+
+            _manualProcName = string.IsNullOrWhiteSpace(_cfg.FpsProcessName)
+                ? null : _cfg.FpsProcessName.Trim();
+            RefreshProcList();
+            _procScanTimer.Tick += (_, _) => RefreshProcList();
+            _procScanTimer.Start();
         };
         Resize += (_, _) => ResizeValuesPanel();
 
@@ -222,7 +247,7 @@ public sealed class MainForm : Form
             Dock = DockStyle.Bottom,
             Height = 24,
             ForeColor = Color.FromArgb(255, 170, 90),
-            Text = "※ 以管理员身份运行本程序可显示 CPU / 主板温度（WMI 热区需要管理员权限）",
+            Text = "※ 以管理员身份运行：可读 CPU / 主板温度（WMI 热区）和游戏帧率（PresentMon 的 ETW 会话）",
             TextAlign = ContentAlignment.MiddleLeft,
         };
         var flow = new FlowLayoutPanel
@@ -243,6 +268,7 @@ public sealed class MainForm : Form
             ("gtmp", "GPU 温度", Color.FromArgb(239, 154, 154)),
             ("down", "下载", Color.FromArgb(149, 117, 205)),
             ("up", "上传", Color.FromArgb(121, 134, 203)),
+            ("fps", "游戏帧率", Color.FromArgb(255, 214, 102)),
         };
 
         foreach (var (key, title, color) in defs)
@@ -412,7 +438,7 @@ public sealed class MainForm : Form
             Dock = DockStyle.Top,
             AutoSize = true,
             ColumnCount = 4,
-            RowCount = 2,
+            RowCount = 3,
             Padding = new Padding(4, 10, 4, 4),
             Margin = Padding.Empty,
             CellBorderStyle = TableLayoutPanelCellBorderStyle.None,
@@ -461,6 +487,25 @@ public sealed class MainForm : Form
         grid.Controls.Add(Fit(_opacityNum), 1, 1);
         grid.Controls.Add(SettingLabel("悬浮条样式"), 2, 1);
         grid.Controls.Add(Fit(_styleCombo), 3, 1);
+
+        // 帧率目标进程：第 0 项自动（前台优先、否则最占内存），其余为当前进程 Top10
+        _fpsProcCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        var fpsRefresh = new Button
+        {
+            Text = "⟳",
+            Width = 34,
+            Height = 28,
+            FlatStyle = FlatStyle.Flat,
+        };
+        fpsRefresh.FlatAppearance.BorderSize = 0;
+        _procTips.SetToolTip(fpsRefresh, "重新扫描进程列表");
+        _fpsProcCombo.SelectedIndexChanged += (_, _) => ApplyFpsTarget();
+        fpsRefresh.Click += (_, _) => RefreshProcList();
+
+        grid.Controls.Add(SettingLabel("帧率目标进程"), 0, 2);
+        grid.Controls.Add(Fit(_fpsProcCombo), 1, 2);
+        grid.SetColumnSpan(_fpsProcCombo, 2);
+        grid.Controls.Add(fpsRefresh, 3, 2);
 
         var checkFlow = new FlowLayoutPanel
         {
@@ -516,8 +561,18 @@ public sealed class MainForm : Form
         }
         right.Resize += (_, _) => FitHintHeight();
 
-        // 后加的控件先停靠：grid 在最上，checkFlow 次之，hint 贴底
+        _fpsStatus = new Label
+        {
+            AutoSize = true,
+            ForeColor = Color.FromArgb(140, 150, 165),
+            Text = "帧率：未启用",
+        };
+        var fpsRow = new Panel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(4, 2, 4, 2) };
+        fpsRow.Controls.Add(_fpsStatus);
+
+        // 后加的控件先停靠：grid 在最上，checkFlow 次之，fpsRow 再次，hint 贴底
         right.Controls.Add(hint);
+        right.Controls.Add(fpsRow);
         right.Controls.Add(checkFlow);
         right.Controls.Add(grid);
         FitHintHeight();
@@ -527,6 +582,95 @@ public sealed class MainForm : Form
         panel.Controls.Add(movePanel);
         panel.Controls.Add(title);
         return panel;
+    }
+
+    /// <summary>
+    /// 重扫进程并重建下拉。正在出帧的进程排最前（带 ● 和实时 FPS），
+    /// 剩余位置用内存 Top10 补齐；手动选中的进程只要还在就保持不动。
+    /// </summary>
+    private void RefreshProcList()
+    {
+        if (_fpsProcCombo is null || _scanningProcs) return;
+        if (_fpsProcCombo.DroppedDown) return;   // 用户正在展开列表时不打断
+
+        var entries = new List<ProcEntry>();
+        var seen = new HashSet<int>();
+        foreach (var x in _service.Fps.Presenters)
+        {
+            if (entries.Count >= 10) break;
+            long bytes = 0;
+            try { using var p = Process.GetProcessById(x.pid); bytes = p.WorkingSet64; } catch { /* 已退出 */ }
+            entries.Add(new ProcEntry(x.pid, x.name, bytes, x.fps));
+            seen.Add(x.pid);
+        }
+        foreach (var e in ProcessScanner.Scan(10))
+        {
+            if (entries.Count >= 10) break;
+            if (!seen.Add(e.Pid)) continue;
+            entries.Add(e);
+        }
+
+        int selected = 0;
+        if (_manualProcName is not null)
+        {
+            int idx = entries.FindIndex(e => string.Equals(e.Name, _manualProcName,
+                StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) selected = idx + 1;
+            else _manualProcName = null;        // 目标进程已退出，退回自动
+        }
+
+        _procEntries = new List<ProcEntry> { new ProcEntry(0, "", 0) };
+        _procEntries.AddRange(entries);
+
+        _scanningProcs = true;
+        try
+        {
+            _fpsProcCombo.Items.Clear();
+            _fpsProcCombo.Items.Add("自动 · 出帧进程优先（● = 正在出帧）");
+            foreach (var e in entries) _fpsProcCombo.Items.Add(e.ToString());
+            _fpsProcCombo.SelectedIndex = Math.Clamp(selected, 0, _fpsProcCombo.Items.Count - 1);
+        }
+        finally { _scanningProcs = false; }
+
+        ApplyFpsTarget();
+    }
+
+    /// <summary>把下拉当前选择写进采集器；只有真变了才落盘，避免每 4 秒写一次配置。</summary>
+    private void ApplyFpsTarget()
+    {
+        if (_fpsProcCombo is null || _scanningProcs) return;
+        int idx = _fpsProcCombo.SelectedIndex;
+        if (idx < 0) return;
+
+        string name;
+        int pid;
+        string? manual;
+        if (idx == 0)
+        {
+            // 自动模式不再手工猜目标：交给 FpsProbe 按真实 Present 选
+            name = "";
+            pid = 0;
+            manual = null;
+        }
+        else if (idx < _procEntries.Count)
+        {
+            var e = _procEntries[idx];
+            name = e.Name;
+            pid = e.Pid;
+            manual = e.Name;
+        }
+        else return;
+
+        bool changed = _service.Fps.ForcedPid != pid
+            || !string.Equals(_service.Fps.ForcedProcessName, name, StringComparison.Ordinal)
+            || !string.Equals(_cfg.FpsProcessName, manual ?? "", StringComparison.Ordinal);
+        if (!changed) return;
+
+        _manualProcName = manual;
+        _service.Fps.ForcedPid = pid;
+        _service.Fps.ForcedProcessName = name;
+        _cfg.FpsProcessName = manual ?? "";
+        _cfg.Save();
     }
 
     private ContextMenuStrip BuildTrayMenu()
@@ -543,8 +687,8 @@ public sealed class MainForm : Form
             (_, _) => RestartApp(elevate: true));
         adminItem.Enabled = !MonitorServiceAdmin;
         adminItem.ToolTipText = MonitorServiceAdmin
-            ? "当前实例已具备管理员权限，CPU / 主板温度可读"
-            : "重启并请求管理员权限，用于读取 CPU / 主板温度（会弹 UAC 确认）";
+            ? "当前实例已具备管理员权限，CPU / 主板温度与游戏帧率可读"
+            : "重启并请求管理员权限，用于读取 CPU / 主板温度与游戏帧率（会弹 UAC 确认）";
 
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => { _exiting = true; Application.Exit(); });
@@ -587,7 +731,7 @@ public sealed class MainForm : Form
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
         {
             // 用户在 UAC 弹窗点了「否」
-            MessageBox.Show("已取消管理员授权，程序继续以当前权限运行。\n（此时读不到 CPU / 主板温度）",
+            MessageBox.Show("已取消管理员授权，程序继续以当前权限运行。\n（此时读不到 CPU / 主板温度，也采不到游戏帧率）",
                 "MonitorHUD", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
@@ -632,6 +776,7 @@ public sealed class MainForm : Form
         }
         _cfg.Items = items;
         _overlay.Items = items;
+        _service.Fps.Enabled = items.HasFlag(OverlayItem.Fps);
         _cfg.Order = order;
         _overlay.ItemOrder = order.Select(v => (OverlayItem)v).ToList();
         _overlay.Refresh();
@@ -683,6 +828,27 @@ public sealed class MainForm : Form
         _vals["gtmp"].Text = s.GpuTemp is { } gt ? $"{gt:0} °C" : "--";
         _vals["down"].Text = $"{FmtNet(s.NetDown)} MB/s";
         _vals["up"].Text = $"{FmtNet(s.NetUp)} MB/s";
+        _vals["fps"].Text = s.Fps is { } fps ? $"{fps:0} FPS" : "--";
+
+        if (_fpsStatus is { } st)
+        {
+            var probe = _service.Fps;
+            st.Text = probe.State switch
+            {
+                FpsProbeState.Idle => "帧率：未启用",
+                FpsProbeState.Starting => $"帧率：正在连接 {probe.Target}…",
+                FpsProbeState.Running => $"帧率：跟踪 {probe.Target}（全局 Present 识别）",
+                FpsProbeState.NoTarget => "帧率：等待游戏窗口获得焦点",
+                FpsProbeState.NoPermission => "帧率：" + probe.Detail,
+                FpsProbeState.MissingExe => "帧率：" + probe.Detail,
+                FpsProbeState.Error => "帧率异常：" + probe.Detail,
+                _ => "帧率：未知状态",
+            };
+            st.ForeColor = probe.State is FpsProbeState.NoPermission
+                or FpsProbeState.MissingExe or FpsProbeState.Error
+                ? Color.FromArgb(255, 170, 90)
+                : Color.FromArgb(140, 150, 165);
+        }
 
         if (_barRam is { } ram)
         {

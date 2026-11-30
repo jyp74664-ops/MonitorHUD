@@ -16,6 +16,7 @@ public enum OverlayItem
     CpuTemp = 1 << 5,
     Net = 1 << 6,
     BoardTemp = 1 << 7,
+    Fps = 1 << 8,
 }
 
 /// <summary>悬浮条外观样式。</summary>
@@ -238,6 +239,7 @@ public sealed class OverlayForm : Form
         [OverlayItem.GpuTemp] = Color.FromArgb(239, 154, 154), // 红
         [OverlayItem.BoardTemp] = Color.FromArgb(186, 104, 200),// 紫
         [OverlayItem.Net] = Color.FromArgb(149, 117, 205),     // 紫
+        [OverlayItem.Fps] = Color.FromArgb(255, 214, 102),     // 金黄
     };
 
     private static readonly Color ValueGreen = Color.FromArgb(64, 255, 112); // 数值绿
@@ -441,6 +443,7 @@ public sealed class OverlayForm : Form
                 ? $"{gm / 1024:0.0}/{s.GpuMemTotalMb / 1024:0.0}G" : "--", LabelColors[item]),
             OverlayItem.GpuTemp => ("GPU ", s.GpuTemp is { } gt ? $"{gt:0}°C" : "--°C", LabelColors[item]),
             OverlayItem.Net => ("网速 ", $"↓{FmtSpeed(s.NetDown)} ↑{FmtSpeed(s.NetUp)}", LabelColors[item]),
+            OverlayItem.Fps => ("FPS ", s.Fps is { } fps ? $"{fps,4:0}" : "--", LabelColors[item]),
             _ => null,
         };
     }
