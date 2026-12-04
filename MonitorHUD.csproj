@@ -11,7 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <Product>MonitorHUD</Product>
     <Description>桌面顶部硬件监控悬浮条 + 主面板</Description>
   </PropertyGroup>
