@@ -6,7 +6,7 @@
 
 ## 功能
 
-- **悬浮条**：CPU 占用 / CPU 温度 / 主板温度 / 内存占用 / GPU 占用 / 显存占用 / GPU 温度 / 网速（下载↑上传↓）/ 游戏帧率（FPS），末尾固定显示秒级系统时间（与任务栏一致）。
+- **悬浮条**：CPU 占用 / CPU 温度 / 主板温度 / 内存占用 / GPU 占用 / 显存占用 / GPU 温度 / GPU 功耗 / 网速（下载↑上传↓）/ 游戏帧率（FPS），末尾固定显示秒级系统时间（与任务栏一致）。
 - **两种样式**：文字（一行紧凑）/ 卡片（带进度条），字号、透明度可调。
 - **固定所有虚拟桌面**：用 `Win+Tab` 切到桌面二、三，悬浮条依然可见；主面板只留在启动它的桌面。
 - **单实例**：重复双击 exe 不会开第二个进程、第二根悬浮条，只会把已运行的主面板唤出来。
@@ -26,7 +26,7 @@
 程序为单文件发布，双击即可运行，但**需要本机已安装 .NET 10 桌面运行时**（.NET Desktop Runtime）。未安装时系统会提示缺少运行时，不会静默失败。
 
 - **显示 CPU / 主板温度、游戏帧率需要以管理员身份运行**：程序跑起来后，右键托盘图标 → 「以管理员身份重新启动」，在 UAC 弹窗点「是」即可，不用重新找 exe。温度来自 WMI 热区（`MSAcpi_ThermalZoneTemperature`），帧率来自 PresentMon 的 ETW 会话（`failed to start trace session: access denied` 就是权限不足），非管理员权限都读不到；UAC 点「否」则维持当前实例继续运行，不会把程序关掉。
-- GPU 占用 / 显存 / GPU 温度来自 `nvidia-smi`，需要 NVIDIA 驱动；无 NVIDIA 显卡时这几项留空，其余功能正常。
+- GPU 占用 / 显存 / GPU 温度 / GPU 功耗来自 `nvidia-smi`，需要 NVIDIA 驱动；无 NVIDIA 显卡时这几项留空，其余功能正常。功耗为实时值（W），取不到时显示 `--` 而不是 0；部分驱动不暴露 `power.draw` 或返回 `[N/A]`，属正常现象，不影响其他指标。
 - 游戏帧率需要随包的 `PresentMon.exe` 与 `MonitorHUD.exe` 放在同一目录；单独拷贝 exe 会显示「找不到 PresentMon.exe」。
 - 首次运行悬浮条在屏幕顶端，位置可用鼠标拖动（未锁定时）。
 
@@ -78,6 +78,7 @@ dotnet publish MonitorHUD.csproj -c Release -r win-x64 --self-contained false -p
 - 主板温度依赖主板暴露的 ACPI 热区；本机只有一个热区时，「主板温度」可能与 CPU 温度相同或读不到。这不是程序 bug。
 - 温度读取为启发式，不保证所有主板型号都准确。
 - 无 NVIDIA 显卡时 GPU 相关项不显示数据。
+- **没有 CPU 功耗项**：Windows 不提供系统级的 CPU 功耗 API，本机也未安装 Intel Power Gadget / HWiNFO / LibreHardwareMonitor / OpenHardwareMonitor 等任何可读取功耗的数据源。读取酷睿 i9-13900HX 的封装功耗（Package Power）需要访问 MSR 寄存器，必须引入带内核驱动的第三方库（如 LibreHardwareMonitor 的 WinRing0）并以管理员身份运行。为保持零额外依赖，本版本只提供 GPU 功耗；若后续引入上述库并实测可读，再补这一项。
 - 游戏帧率依赖游戏通过 D3D / DXGI 的 Present 提交画面；纯 GDI 绘制、部分反作弊或沙箱环境可能采不到。管理员权限或 `Performance Log Users` 组是硬性要求，普通权限下该项恒为 `--`。
 
 ## 帧率采集实现要点
@@ -89,5 +90,6 @@ dotnet publish MonitorHUD.csproj -c Release -r win-x64 --self-contained false -p
 
 ## 版本记录
 
+- **未发布变更（2026-12-04）**：悬浮条与主面板新增 GPU 实时功耗（W），数据源为 `nvidia-smi power.draw`，与现有 GPU 指标共用一次查询、无额外依赖；取不到显示 `--`。CPU 功耗因本机无现成数据源暂未提供，原因见「已知限制」。
 - **v1.2.0（2026-11-30）**：新增游戏帧率（FPS），数据源为官方 PresentMon v2.6.0。采用全局 Present 识别——不指定目标进程，靠 CSV 的 `Application` / `ProcessID` 找出真正提交画面的进程；自动模式优先前台出帧进程，否则取 FPS 最高并做 80% 滞回防抖。主面板新增「帧率目标进程」下拉框（`⟳` 手动重扫、4 秒自动刷新、出帧进程带 `●` 与实时 FPS），系统外壳进程统一排除。随包新增 `PresentMon.exe`，必须与主程序同目录。
 - **v1.1.0（2026-11-25）**：托盘重启、开机自启与稳定性修复。

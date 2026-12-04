@@ -17,6 +17,7 @@ public enum OverlayItem
     Net = 1 << 6,
     BoardTemp = 1 << 7,
     Fps = 1 << 8,
+    GpuPower = 1 << 9,
 }
 
 /// <summary>悬浮条外观样式。</summary>
@@ -240,6 +241,7 @@ public sealed class OverlayForm : Form
         [OverlayItem.BoardTemp] = Color.FromArgb(186, 104, 200),// 紫
         [OverlayItem.Net] = Color.FromArgb(149, 117, 205),     // 紫
         [OverlayItem.Fps] = Color.FromArgb(255, 214, 102),     // 金黄
+        [OverlayItem.GpuPower] = Color.FromArgb(129, 199, 132),// 绿（与 GPU 占用同色系）
     };
 
     private static readonly Color ValueGreen = Color.FromArgb(64, 255, 112); // 数值绿
@@ -442,6 +444,7 @@ public sealed class OverlayForm : Form
             OverlayItem.GpuMem => ("显存 ", s.GpuMemUsedMb is { } gm && s.GpuMemTotalMb > 0
                 ? $"{gm / 1024:0.0}/{s.GpuMemTotalMb / 1024:0.0}G" : "--", LabelColors[item]),
             OverlayItem.GpuTemp => ("GPU ", s.GpuTemp is { } gt ? $"{gt:0}°C" : "--°C", LabelColors[item]),
+            OverlayItem.GpuPower => ("功耗 ", s.GpuPower is { } gp ? $"{gp,4:0}W" : "--W", LabelColors[item]),
             OverlayItem.Net => ("网速 ", $"↓{FmtSpeed(s.NetDown)} ↑{FmtSpeed(s.NetUp)}", LabelColors[item]),
             OverlayItem.Fps => ("FPS ", s.Fps is { } fps ? $"{fps,4:0}" : "--", LabelColors[item]),
             _ => null,

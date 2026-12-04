@@ -24,6 +24,7 @@ public sealed class Sample
     public double? GpuMemUsedMb { get; init; }
     public double? GpuMemTotalMb { get; init; }
     public double? GpuTemp { get; init; }
+    public double? GpuPower { get; init; }   // 实时功耗 W（nvidia-smi power.draw）
 
     // 网络（MB/s）
     public double NetDown { get; init; }
@@ -83,7 +84,7 @@ public sealed class MonitorService : IDisposable
         var netPrev = NetCounters.Snapshot();
         var prevTime = DateTime.UtcNow;
         var lastGpuOk = DateTime.MinValue;
-        (double util, double memUsed, double memTotal, double temp)? gpu = null;
+        (double util, double memUsed, double memTotal, double temp, double? power)? gpu = null;
         double? cpuTemp = null;
         double? boardTemp = null;
         var lastTempProbe = DateTime.MinValue;
@@ -145,6 +146,7 @@ public sealed class MonitorService : IDisposable
                     GpuMemUsedMb = gpu?.memUsed,
                     GpuMemTotalMb = gpu?.memTotal,
                     GpuTemp = gpu?.temp,
+                    GpuPower = gpu?.power,
                     NetDown = down,
                     NetUp = up,
                     Fps = Fps.Fps,
@@ -309,26 +311,31 @@ public sealed class MonitorService : IDisposable
             @"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
         };
 
-        public static (double util, double memUsed, double memTotal, double temp)? Query()
+        public static (double util, double memUsed, double memTotal, double temp, double? power)? Query()
         {
             foreach (var exe in Candidates)
             {
                 var outp = RunAndCapture(exe,
-                    "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits",
+                    "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits",
                     timeoutMs: 3000);
                 if (outp is null) continue;
 
                 var line = outp.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
                 if (line is null) continue;
                 var parts = line.Split(',');
-                if (parts.Length < 4) continue;
-                return (ParseD(parts[0]), ParseD(parts[1]), ParseD(parts[2]), ParseD(parts[3]));
+                if (parts.Length < 5) continue;
+                // 功耗单独用可空解析：老驱动 / 部分笔记本在 power.draw 上返回 [N/A]，
+                // 用 ParseD 会吞成 0，显示成 0W 会被误读成「显卡没耗电」。
+                return (ParseD(parts[0]), ParseD(parts[1]), ParseD(parts[2]), ParseD(parts[3]), ParseNullableD(parts[4]));
             }
             return null;
         }
 
         private static double ParseD(string s) =>
             double.TryParse(s.Trim(), out var v) ? v : 0;
+
+        private static double? ParseNullableD(string s) =>
+            double.TryParse(s.Trim(), out var v) ? v : null;
     }
 
     // ------------------------------------------------------------ CPU/主板温度

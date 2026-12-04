@@ -10,7 +10,7 @@ public sealed class Config
     public OverlayItem Items { get; set; } =
         OverlayItem.Cpu | OverlayItem.CpuTemp | OverlayItem.BoardTemp | OverlayItem.Ram |
         OverlayItem.GpuUtil | OverlayItem.GpuMem | OverlayItem.GpuTemp | OverlayItem.Net |
-        OverlayItem.Fps;
+        OverlayItem.Fps | OverlayItem.GpuPower;
     public int IntervalMs { get; set; } = 1000;
     public bool ClickThrough { get; set; } = true;
     public bool MinimizeToTray { get; set; } = true;
@@ -20,6 +20,7 @@ public sealed class Config
     public List<int> Order { get; set; } = new();   // 悬浮条显示顺序（OverlayItem 值序列）
     public bool Migrated { get; set; }   // 一次性把 CPU/主板温度并入勾选
     public bool FpsMigrated { get; set; }  // 一次性把游戏帧率并入勾选
+    public bool PowerMigrated { get; set; }  // 一次性把 GPU 功耗并入勾选
     public string FpsProcessName { get; set; } = "";  // 留空 = 自动跟随前台窗口
     public int OverlayX { get; set; } = -1;   // -1 = 默认屏幕顶端
     public int OverlayY { get; set; } = -1;
@@ -50,6 +51,13 @@ public sealed class Config
         {
             cfg.Items |= OverlayItem.Fps;
             cfg.FpsMigrated = true;
+            cfg.Save();
+        }
+        // 旧配置迁移：GPU 功耗默认勾上，与帧率同理
+        if (!cfg.PowerMigrated)
+        {
+            cfg.Items |= OverlayItem.GpuPower;
+            cfg.PowerMigrated = true;
             cfg.Save();
         }
         return cfg;
@@ -86,6 +94,7 @@ public sealed class MainForm : Form
         ("GPU 占用", OverlayItem.GpuUtil),
         ("显存占用", OverlayItem.GpuMem),
         ("GPU 温度", OverlayItem.GpuTemp),
+        ("GPU 功耗", OverlayItem.GpuPower),
         ("网速 ↓↑", OverlayItem.Net),
         ("游戏帧率（需管理员）", OverlayItem.Fps),
     };
@@ -208,8 +217,8 @@ public sealed class MainForm : Form
         .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
 
     /// <summary>
-    /// 数值区高度自适应卡片行数：窗口窄时卡片换行，面板自动变高让全部 10 张卡始终可见，
-    /// 避免第二行（下载/上传/内存/显存）被裁掉却看不到。上限保护防止挤没曲线图。
+    /// 数值区高度自适应卡片行数：窗口窄时卡片换行，面板自动变高让全部卡片始终可见，
+    /// 避免第二行（下载/上传/内存/显存/GPU 功耗）被裁掉却看不到。上限保护防止挤没曲线图。
     /// </summary>
     private void ResizeValuesPanel()
     {
@@ -266,6 +275,7 @@ public sealed class MainForm : Form
             ("brdt", "主板温度", Color.FromArgb(186, 104, 200)),
             ("gpu", "GPU 占用", Color.FromArgb(129, 199, 132)),
             ("gtmp", "GPU 温度", Color.FromArgb(239, 154, 154)),
+            ("gpow", "GPU 功耗", Color.FromArgb(129, 199, 132)),
             ("down", "下载", Color.FromArgb(149, 117, 205)),
             ("up", "上传", Color.FromArgb(121, 134, 203)),
             ("fps", "游戏帧率", Color.FromArgb(255, 214, 102)),
@@ -826,6 +836,7 @@ public sealed class MainForm : Form
         _vals["brdt"].Text = s.BoardTemp is { } bt ? $"{bt:0} °C" : "--";
         _vals["gpu"].Text = s.GpuUtil is { } g ? $"{g:0}%" : "--";
         _vals["gtmp"].Text = s.GpuTemp is { } gt ? $"{gt:0} °C" : "--";
+        _vals["gpow"].Text = s.GpuPower is { } gp ? $"{gp:0} W" : "--";
         _vals["down"].Text = $"{FmtNet(s.NetDown)} MB/s";
         _vals["up"].Text = $"{FmtNet(s.NetUp)} MB/s";
         _vals["fps"].Text = s.Fps is { } fps ? $"{fps:0} FPS" : "--";
