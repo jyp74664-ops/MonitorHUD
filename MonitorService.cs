@@ -82,6 +82,7 @@ public sealed class MonitorService : IDisposable
     {
         var cpuPrev = CpuTimes.Read();
         var netPrev = NetCounters.Snapshot();
+        double emaDown = -1, emaUp = -1; // 网速 EMA 平滑值（-1=未初始化）
         var prevTime = DateTime.UtcNow;
         var lastGpuOk = DateTime.MinValue;
         (double util, double memUsed, double memTotal, double temp, double? power)? gpu = null;
@@ -114,6 +115,9 @@ public sealed class MonitorService : IDisposable
                 // 网络
                 var netCur = NetCounters.Snapshot();
                 var (down, up) = NetCounters.Rate(netPrev, netCur, dt);
+                // 网速指数平滑（EMA，alpha=0.3）：1 秒窗的突发抖动被压平，显示不再飘
+                if (emaDown < 0) { emaDown = down; emaUp = up; }
+                else { emaDown = 0.3 * down + 0.7 * emaDown; emaUp = 0.3 * up + 0.7 * emaUp; }
                 netPrev = netCur;
 
                 // 显卡：至少 2 秒查一次 nvidia-smi，失败时保留旧值 30 秒
@@ -147,8 +151,8 @@ public sealed class MonitorService : IDisposable
                     GpuMemTotalMb = gpu?.memTotal,
                     GpuTemp = gpu?.temp,
                     GpuPower = gpu?.power,
-                    NetDown = down,
-                    NetUp = up,
+                    NetDown = emaDown,
+                    NetUp = emaUp,
                     Fps = Fps.Fps,
                     FpsTarget = Fps.Target,
                 };
