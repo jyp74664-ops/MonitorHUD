@@ -248,6 +248,10 @@ public sealed class MonitorService : IDisposable
             {
                 if (prev.TryGetValue(id, out var p) && rx >= p.rx && tx >= p.tx)
                 {
+                    // 单网卡瞬时 >100MB/s 视为计数器跳变/虚拟网卡假尖峰，本回合丢弃该网卡
+                    double drMbs = (rx - p.rx) / dt / 1048576.0;
+                    double duMbs = (tx - p.tx) / dt / 1048576.0;
+                    if (drMbs > 100 || duMbs > 100) continue;
                     down += rx - p.rx;
                     up += tx - p.tx;
                 }
